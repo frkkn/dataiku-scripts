@@ -1,0 +1,981 @@
+{
+  "info": {
+    "_postman_id": "0f5d7a1e-8b1c-4a63-9e0a-1b2c3d4e5f60",
+    "name": "Dataiku - Model Scoring & Mock API",
+    "description": "End-to-end Postman collection for the Dataiku decision-tree project. 0.x trains and evaluates a decision tree, deploys the Saved Model and registers an API Designer Prediction endpoint (DSS public API, Bearer auth). 1.x triggers the optional mock scenario. 2.1 calls the optional mock Python function endpoint. 3.x scores records with the real Prediction endpoint (Basic auth: username = service API key, blank password). Import the companion environment and fill in your URLs, project key, service ID and API keys.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0. Decision tree training & evaluation (DSS public API)",
+      "description": "Calls that train a Decision Tree via Dataiku Visual ML, evaluate it, deploy the Saved Model to the Flow, and register the API Designer Prediction endpoint. All use the DSS public API with Bearer auth (dss_api_key, needs RUN_JOBS on the project).",
+      "item": [
+        {
+          "name": "0.1 Trigger decision tree training (scenario API call)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/scenarios/{{training_scenario_id}}/run",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "scenarios",
+                "{{training_scenario_id}}",
+                "run"
+              ]
+            },
+            "description": "Runs the train_decision_tree Python scenario with the given input dataset and target column. The scenario trains a Visual ML Decision Tree, evaluates it, deploys/redeploys the Saved Model to the Flow, and creates/updates the API Designer Prediction endpoint (service decision-tree-api, endpoint score). Optional body params: model_name, api_service_id, api_endpoint_id, prediction_type (auto/BINARY_CLASSIFICATION/MULTICLASS/REGRESSION), max_depth, min_samples_leaf, train_ratio, metric. Response is only a trigger acknowledgement; training runs asynchronously.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"input_dataset\": \"{{input_dataset}}\",\n  \"target_column\": \"{{target_column}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Training scenario accepted (HTTP 2xx)', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "if (data.runId) {",
+                  "    pm.collectionVariables.set('training_trigger_run_id', data.runId);",
+                  "}",
+                  "if (data.trigger && data.trigger.id) {",
+                  "    pm.collectionVariables.set('training_trigger_id', data.trigger.id);",
+                  "}",
+                  "console.log('Training trigger acknowledgement:', JSON.stringify(data));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0.2 Resolve training scenario run",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/scenarios/{{training_scenario_id}}/get-run-for-trigger?triggerId={{training_trigger_id}}&triggerRunId={{training_trigger_run_id}}",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "scenarios",
+                "{{training_scenario_id}}",
+                "get-run-for-trigger"
+              ],
+              "query": [
+                {
+                  "key": "triggerId",
+                  "value": "{{training_trigger_id}}"
+                },
+                {
+                  "key": "triggerRunId",
+                  "value": "{{training_trigger_run_id}}"
+                }
+              ]
+            },
+            "description": "Turns the trigger fire from 0.1 into the training scenario run id. Run 0.1 first; click Send again after a second if the run has not started yet. Saves training_run_id for request 0.3."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 2xx', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "if (data.scenarioRun && data.scenarioRun.runId) {",
+                  "    pm.collectionVariables.set('training_run_id', data.scenarioRun.runId);",
+                  "    console.log('Training scenario run id:', data.scenarioRun.runId);",
+                  "} else {",
+                  "    console.log('Training run not created yet - click Send again in a second.');",
+                  "}",
+                  "console.log('Training run:', JSON.stringify(data));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0.3 Get training run log (metrics + summary)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/scenarios/{{training_scenario_id}}/{{training_run_id}}/log",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "scenarios",
+                "{{training_scenario_id}}",
+                "{{training_run_id}}",
+                "log"
+              ]
+            },
+            "description": "Returns the plain-text log of the training scenario run: evaluation metrics, saved model id, API service/endpoint action, and the DECISION TREE TRAINING SUMMARY JSON. Run 0.1 then 0.2 first. Training may take a little while; wait and click Send again if the run is still going."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const logText = pm.response.text();",
+                  "console.log(logText);",
+                  "pm.test('HTTP 2xx', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "pm.test('Log contains decision tree training summary', function () {",
+                  "    pm.expect(logText).to.include('DECISION TREE TRAINING SUMMARY');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0.4 Read model summary & metrics (project variable)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/variables/",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "variables",
+                ""
+              ]
+            },
+            "description": "Reads project variables. The training scenario stores evaluation metrics, feature list, saved model id and API scoring path in standard.dt_model_summary. Use the logged features list to build your /predict payload."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 2xx', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "const summary = data.standard && data.standard.dt_model_summary;",
+                  "if (summary) {",
+                  "    console.log('dt_model_summary:', JSON.stringify(summary, null, 2));",
+                  "    console.log('Model features:', summary.features);",
+                  "} else {",
+                  "    console.log('dt_model_summary not found yet - run the training scenario first (0.1).');",
+                  "}",
+                  "pm.test('Project variables returned', function () {",
+                  "    pm.expect(data).to.have.property('standard');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Mock scenario (DSS public API, optional)",
+      "description": "These calls hit the DSS design node public REST API. Authentication is Bearer with a DSS API key (requires RUN_JOBS privilege on the project). The scenario /run call returns a trigger acknowledgement, not the Python output: read the output from the scenario log or from the project variable written by the scenario.",
+      "item": [
+        {
+          "name": "1.1 List scenarios (verify scenario ID)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 2xx', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "try {",
+                  "    const scenarios = pm.response.json();",
+                  "    console.log('Scenarios in project:', scenarios.map(s => s.id));",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/scenarios/",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "scenarios",
+                ""
+              ]
+            },
+            "description": "Lists the scenarios of the project so you can confirm the value of {{scenario_id}} (e.g. mock_scoring_scenario)."
+          },
+          "response": []
+        },
+        {
+          "name": "1.2 Trigger mock scenario (API call)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Scenario trigger accepted (HTTP 2xx)', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "if (data.runId) {",
+                  "    pm.collectionVariables.set('trigger_run_id', data.runId);",
+                  "}",
+                  "if (data.trigger && data.trigger.id) {",
+                  "    pm.collectionVariables.set('trigger_id', data.trigger.id);",
+                  "}",
+                  "console.log('Trigger fire acknowledgement:', JSON.stringify(data));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Hello from Postman!\",\n  \"request_id\": \"req-{{$guid}}\",\n  \"extra\": {\n    \"source\": \"postman\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/scenarios/{{scenario_id}}/run",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "scenarios",
+                "{{scenario_id}}",
+                "run"
+              ]
+            },
+            "description": "Triggers the mock scenario (mock_scoring_scenario) via the DSS public API, firing its manual trigger. The JSON body is passed to the scenario as trigger params (readable with Scenario().get_trigger_params()). Requires Authorization: Bearer <DSS_API_KEY>. The response is only a trigger fire acknowledgement; the scenario runs asynchronously. The test script saves trigger_id and trigger_run_id for requests 1.3 and 1.4."
+          },
+          "response": []
+        },
+        {
+          "name": "1.3 Resolve scenario run from trigger fire",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 2xx', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "if (data.scenarioRun && data.scenarioRun.runId) {",
+                  "    pm.collectionVariables.set('scenario_run_id', data.scenarioRun.runId);",
+                  "    console.log('Scenario run id:', data.scenarioRun.runId);",
+                  "} else {",
+                  "    console.log('Scenario run not created yet - click Send again in a second.');",
+                  "}",
+                  "console.log('Scenario run:', JSON.stringify(data));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/scenarios/{{scenario_id}}/get-run-for-trigger?triggerId={{trigger_id}}&triggerRunId={{trigger_run_id}}",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "scenarios",
+                "{{scenario_id}}",
+                "get-run-for-trigger"
+              ],
+              "query": [
+                {
+                  "key": "triggerId",
+                  "value": "{{trigger_id}}"
+                },
+                {
+                  "key": "triggerRunId",
+                  "value": "{{trigger_run_id}}"
+                }
+              ]
+            },
+            "description": "Turns the trigger fire returned by 1.2 into the actual scenario run id. Run 1.2 first. If the scenario has not started yet, click Send again after a second. Saves scenario_run_id for request 1.4."
+          },
+          "response": []
+        },
+        {
+          "name": "1.4 Get scenario run log (see mock message)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const logText = pm.response.text();",
+                  "console.log(logText);",
+                  "pm.test('HTTP 2xx', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "pm.test('Log contains mock scenario output', function () {",
+                  "    pm.expect(logText).to.include('MOCK SCENARIO RESPONSE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/scenarios/{{scenario_id}}/{{scenario_run_id}}/log",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "scenarios",
+                "{{scenario_id}}",
+                "{{scenario_run_id}}",
+                "log"
+              ]
+            },
+            "description": "Returns the plain-text log of the scenario run, including the printed JSON mock message. Run 1.2 then 1.3 first so {{scenario_run_id}} is set. If the run is still in progress, wait a moment and click Send again."
+          },
+          "response": []
+        },
+        {
+          "name": "1.5 Read last mock message (project variable)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 2xx', function () {",
+                  "    pm.expect(pm.response.code).to.be.below(300);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "const msg = data.standard && data.standard.mock_scenario_last_message;",
+                  "if (msg) {",
+                  "    console.log('Last mock scenario message:', JSON.stringify(msg, null, 2));",
+                  "} else {",
+                  "    console.log('mock_scenario_last_message not found yet - trigger the scenario first.');",
+                  "}",
+                  "pm.test('Project variables returned', function () {",
+                  "    pm.expect(data).to.have.property('standard');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{dss_api_key}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{dss_url}}/public/api/projects/{{project_key}}/variables/",
+              "host": [
+                "{{dss_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "projects",
+                "{{project_key}}",
+                "variables",
+                ""
+              ]
+            },
+            "description": "Reads the project variables. The mock scenario stores its payload in standard.mock_scenario_last_message, so this is how you read the scenario's mock message back over HTTP without parsing logs."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Mock message (API Designer Python function, optional)",
+      "description": "Calls the Python function endpoint 'mock-message' in your API Designer service. This is the call that returns a mock message directly in the HTTP response body. Auth is HTTP Basic: username = service API key, password = empty.",
+      "item": [
+        {
+          "name": "2.1 POST mock message (/run) - returns JSON + triggers scenario",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () {",
+                  "    pm.expect(pm.response.code).to.eql(200);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "pm.test('Mock message returned', function () {",
+                  "    pm.expect(data).to.have.property('response');",
+                  "    pm.expect(data.response).to.have.property('message');",
+                  "});",
+                  "console.log('Mock API response:', JSON.stringify(data, null, 2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{api_key}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Hello from Postman!\",\n  \"request_id\": \"req-001\",\n  \"trigger_scenario\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{api_url}}/public/api/v1/{{service_id}}/{{mock_endpoint_id}}/run",
+              "host": [
+                "{{api_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "v1",
+                "{{service_id}}",
+                "{{mock_endpoint_id}}",
+                "run"
+              ]
+            },
+            "description": "Calls the API Designer Python function endpoint (mock-message). Body keys must match the Python function parameters (message, request_id, trigger_scenario). The function returns the mock message in the 'response' object and (if configured with your DSS URL/key) triggers the mock scenario through the DSS public API. If the service is set to public access, you can switch Authorization to No Auth."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Model scoring (Prediction endpoint)",
+      "description": "Calls the real Prediction endpoint of your API Designer service (created by the training scenario). Auth is HTTP Basic: username = service API key, password = empty. Bodies use features from examples/sample_customers.csv (tenure_months, monthly_charges, total_charges, contract_type, support_calls). For your own dataset, replace them with the features listed in dt_model_summary.features (request 0.4), or copy a test query from API Designer -> Test queries.",
+      "item": [
+        {
+          "name": "3.1 POST predict (single record)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () {",
+                  "    pm.expect(pm.response.code).to.eql(200);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "pm.test('Prediction returned', function () {",
+                  "    pm.expect(data).to.have.property('result');",
+                  "    pm.expect(data.result).to.have.property('prediction');",
+                  "});",
+                  "console.log('Prediction response:', JSON.stringify(data, null, 2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{api_key}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"features\": {\n    \"tenure_months\": 12,\n    \"monthly_charges\": 70.5,\n    \"total_charges\": 846.0,\n    \"contract_type\": \"month-to-month\",\n    \"support_calls\": 3\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{api_url}}/public/api/v1/{{service_id}}/{{prediction_endpoint_id}}/predict",
+              "host": [
+                "{{api_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "v1",
+                "{{service_id}}",
+                "{{prediction_endpoint_id}}",
+                "predict"
+              ]
+            },
+            "description": "Scores one record using the Prediction endpoint. Features shown are for the sample dataset examples/sample_customers.csv; replace with your model's actual features. Response contains result.prediction (plus probas for classification)."
+          },
+          "response": []
+        },
+        {
+          "name": "3.2 POST predict-multi (batch)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () {",
+                  "    pm.expect(pm.response.code).to.eql(200);",
+                  "});",
+                  "let data = {};",
+                  "try { data = pm.response.json(); } catch (e) {}",
+                  "pm.test('Results array returned', function () {",
+                  "    pm.expect(data).to.have.property('results');",
+                  "    pm.expect(data.results).to.be.an('array');",
+                  "});",
+                  "console.log('Batch prediction response:', JSON.stringify(data, null, 2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{api_key}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"features\": {\n        \"tenure_months\": 12,\n        \"monthly_charges\": 70.5,\n        \"total_charges\": 846.0,\n        \"contract_type\": \"month-to-month\",\n        \"support_calls\": 3\n      }\n    },\n    {\n      \"features\": {\n        \"tenure_months\": 60,\n        \"monthly_charges\": 45.0,\n        \"total_charges\": 2700.0,\n        \"contract_type\": \"two_year\",\n        \"support_calls\": 0\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{api_url}}/public/api/v1/{{service_id}}/{{prediction_endpoint_id}}/predict-multi",
+              "host": [
+                "{{api_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "v1",
+                "{{service_id}}",
+                "{{prediction_endpoint_id}}",
+                "predict-multi"
+              ]
+            },
+            "description": "Scores several records in one call using predict-multi. Features shown are for the sample dataset; replace with your model's actual features."
+          },
+          "response": []
+        },
+        {
+          "name": "3.3 GET predict-simple (debug)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () {",
+                  "    pm.expect(pm.response.code).to.eql(200);",
+                  "});",
+                  "console.log('Predict-simple response:', pm.response.text());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{api_key}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{api_url}}/public/api/v1/{{service_id}}/{{prediction_endpoint_id}}/predict-simple?tenure_months=12&monthly_charges=70.5&total_charges=846.0&contract_type=month-to-month&support_calls=3",
+              "host": [
+                "{{api_url}}"
+              ],
+              "path": [
+                "public",
+                "api",
+                "v1",
+                "{{service_id}}",
+                "{{prediction_endpoint_id}}",
+                "predict-simple"
+              ],
+              "query": [
+                {
+                  "key": "tenure_months",
+                  "value": "12"
+                },
+                {
+                  "key": "monthly_charges",
+                  "value": "70.5"
+                },
+                {
+                  "key": "total_charges",
+                  "value": "846.0"
+                },
+                {
+                  "key": "contract_type",
+                  "value": "month-to-month"
+                },
+                {
+                  "key": "support_calls",
+                  "value": "3"
+                }
+              ]
+            },
+            "description": "Debug GET endpoint: each query parameter is one feature. Values shown are for the sample dataset; replace with your model's actual features."
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "dss_url",
+      "value": "http://localhost:10000"
+    },
+    {
+      "key": "dss_api_key",
+      "value": "REPLACE_WITH_DSS_PUBLIC_API_KEY"
+    },
+    {
+      "key": "project_key",
+      "value": "MYPROJECT"
+    },
+    {
+      "key": "scenario_id",
+      "value": "mock_scoring_scenario"
+    },
+    {
+      "key": "training_scenario_id",
+      "value": "train_decision_tree"
+    },
+    {
+      "key": "input_dataset",
+      "value": "sample_customers"
+    },
+    {
+      "key": "target_column",
+      "value": "churn_flag"
+    },
+    {
+      "key": "api_url",
+      "value": "http://localhost:13000"
+    },
+    {
+      "key": "service_id",
+      "value": "decision-tree-api"
+    },
+    {
+      "key": "api_key",
+      "value": "REPLACE_WITH_SERVICE_API_KEY"
+    },
+    {
+      "key": "mock_endpoint_id",
+      "value": "mock-message"
+    },
+    {
+      "key": "prediction_endpoint_id",
+      "value": "score"
+    },
+    {
+      "key": "training_trigger_id",
+      "value": ""
+    },
+    {
+      "key": "training_trigger_run_id",
+      "value": ""
+    },
+    {
+      "key": "training_run_id",
+      "value": ""
+    },
+    {
+      "key": "trigger_id",
+      "value": ""
+    },
+    {
+      "key": "trigger_run_id",
+      "value": ""
+    },
+    {
+      "key": "scenario_run_id",
+      "value": ""
+    }
+  ]
+}

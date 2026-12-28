@@ -1,0 +1,12 @@
+{
+  "dt_input_dataset": "YOUR_INPUT_DATASET",
+  "dt_target_column": "YOUR_TARGET_COLUMN",
+  "dt_model_name": "decision_tree_model",
+  "dt_api_service_id": "decision-tree-api",
+  "dt_api_endpoint_id": "score",
+  "dt_prediction_type": "auto",
+  "dt_max_depth": "",
+  "dt_min_samples_leaf": "",
+  "dt_train_ratio": 0.8,
+  "dt_metric": ""
+}
